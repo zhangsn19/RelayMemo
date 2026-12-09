@@ -1,0 +1,28 @@
+{
+  "name": "relaymemo",
+  "version": "0.1.0",
+  "description": "Automatic shared project memory for Codex, Cursor and Claude Code",
+  "type": "module",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "bin": {
+    "relaymemo": "bin/relaymemo.mjs"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "web/",
+    "LICENSE",
+    "README.md",
+    "README.zh-CN.md"
+  ],
+  "scripts": {
+    "test": "node --test"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zhangsn19/RelayMemo.git"
+  }
+}

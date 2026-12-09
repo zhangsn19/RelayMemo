@@ -221,3 +221,10 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# RelayMemo local files
+.DS_Store
+node_modules/
+*.tgz
+*.sqlite*
+.relaymemo/

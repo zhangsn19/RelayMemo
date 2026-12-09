@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>RelayMemo · Memory library</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/ui.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="brand"><span class="mark" aria-hidden="true">≋</span> RelayMemo</div>
+      <button id="capture"></button>
+    </header>
+    <main>
+      <div class="heading">
+        <div>
+          <p class="overline" id="workspace-name"></p>
+          <h1>Memory library</h1>
+        </div>
+        <button class="accent" id="new">+ Add memory</button>
+      </div>
+      <section class="filters" aria-label="Filter memories">
+        <label
+          >Search<input
+            type="search"
+            id="search"
+            placeholder="Find a decision, request or result" /></label
+        ><label
+          >Workspace<select id="projects">
+            <option value="">All workspaces</option>
+          </select></label
+        ><label
+          >Source<select id="sources">
+            <option value="">All sources</option>
+            <option value="codex">Codex</option>
+            <option value="cursor">Cursor</option>
+            <option value="claude">Claude Code</option>
+            <option value="manual">Manual</option>
+          </select></label
+        >
+      </section>
+      <p id="status" role="status"></p>
+      <div id="entries"></div>
+      <button id="more" hidden>Load more</button>
+    </main>
+    <dialog id="editor">
+      <form id="form">
+        <div class="dialoghead">
+          <h2 id="dialog-title">Edit memory</h2>
+          <button type="button" id="close" aria-label="Close">×</button>
+        </div>
+        <label>Title<input id="title" maxlength="200" required /></label
+        ><label>Memory<textarea id="body" rows="11" maxlength="8000"></textarea></label>
+        <label id="scope-label" class="check"
+          ><input type="checkbox" id="shared" /> Available in every workspace</label
+        >
+        <p id="form-error" role="alert"></p>
+        <div class="actions">
+          <button id="remove" type="button">Delete</button
+          ><button class="accent">Save memory</button>
+        </div>
+      </form>
+    </dialog>
+  </body>
+</html>
