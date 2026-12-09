@@ -4,6 +4,7 @@ import { homedir } from 'node:os'
 import { join, resolve, isAbsolute } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { upgradeArchive } from './archive.mjs'
 
 export const home = () => resolve(process.env.RELAYMEMO_HOME || join(homedir(), '.relaymemo'))
 
@@ -36,6 +37,11 @@ export function openStore() {
     CREATE TABLE IF NOT EXISTS turns (
       key TEXT PRIMARY KEY, project TEXT NOT NULL, prompt TEXT NOT NULL, id TEXT NOT NULL, seen INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL); `)
+  if (db.prepare('PRAGMA user_version').get().user_version < 2) {
+    atomic(db, () => {
+      if (db.prepare('PRAGMA user_version').get().user_version < 2) upgradeArchive(db)
+    })
+  }
   return db
 }
 
@@ -92,12 +98,15 @@ export function change(db, id, expected, values) {
         body.length > 8000
       )
         throw new Error('Use a title of 1–200 characters and a body up to 8000 characters.')
-      db.prepare('UPDATE memories SET title=?,body=?,pinned=?,updated=?,revision=? WHERE id=?').run(
+      db.prepare(
+        'UPDATE memories SET title=?,body=?,pinned=?,updated=?,revision=?,curated=? WHERE id=?',
+      ).run(
         title.trim(),
         body,
         values.pinned === undefined ? old.pinned : Number(Boolean(values.pinned)),
         Date.now(),
         randomUUID(),
+        Number(Boolean(old.curated || title.trim() !== old.title || body !== old.body)),
         id,
       )
     }

@@ -9,7 +9,7 @@ Carry project memory between Codex, Cursor and Claude Code. Finish a conversatio
 Use Node.js 22.13 or newer and desktop or CLI clients with hook support. Install directly from the GitHub release:
 
 ```sh
-npx --yes https://github.com/zhangsn19/RelayMemo/archive/refs/tags/v0.1.0.tar.gz install
+npx --yes https://github.com/zhangsn19/RelayMemo/archive/refs/tags/v0.2.0.tar.gz install
 ```
 
 From a downloaded checkout, the equivalent command is:
@@ -22,7 +22,7 @@ This registers user-level hooks for all three clients and copies the runtime int
 
 ## Try a handoff
 
-1. Open a folder in Codex. Ask it to record in its reply that the project exports diagrams as SVG. Let the turn finish.
+1. Open a folder in Codex. Tell it “Decision: export project diagrams as SVG.” Let the turn finish.
 2. Open **the same folder** in a new Cursor conversation. Ask which diagram format the project uses.
 3. From the repository checkout, run `node bin/relaymemo.mjs dashboard`. Find the Codex entry, edit the decision, then open a new Claude Code session in the original folder to check the correction.
 
@@ -38,7 +38,11 @@ The installer prints the absolute path of the installed CLI. Use that path from 
 
 One database on your machine serves all three tools. A completed write is available to the next recall. Existing conversations receive context when the client next runs a supported recall hook. Sessions started in remote containers, cloud agents, or on other devices have their own local storage.
 
-Automatic notes are **excerpts**: up to 700 characters of the request and 1,700 of the final answer. A new chat receives up to five recent or pinned entries. Prompt-time recall additionally ranks word matches and Chinese character pairs. Edit an excerpt into a durable decision or add a note yourself. The implementation makes no model calls, reads no transcript files and records no tool payloads.
+The library opens on **Memories**. Local English and Chinese rules extract short project facts, decisions and preferences. Ordinary questions and acknowledgements go to the archive. Repeated statements are consolidated, and an explicit codename change updates the existing fact. Pins and hand edits protect a fact from automatic replacement. Session and prompt hooks recall only the memory library.
+
+**Conversation archive** holds the submitted user text and final assistant text received by the hooks, including code blocks and long replies. You can search, open a turn, or follow **Source** from a derived memory. Some turns have only one side if the paired event never arrived. Attachments, private reasoning, tool traces, and pre-installation chat history are outside the hook text. v0.1 records carry a **Legacy excerpt** label; earlier truncation cannot be undone by upgrading.
+
+**Download full backup** exports a consistent SQLite snapshot of every workspace, including both the archive and the memory library. In the terminal, use `backup /path/to/new.sqlite` for the same operation. On the same machine, agents can explicitly look up archived turns with `archive "search text"` from the project. Backups may contain sensitive text exactly as it appeared in the conversation. Store them privately.
 
 ## Organize and control memory
 
@@ -59,7 +63,7 @@ A Git repository root defines a workspace. Outside Git, the workspace is the exa
 
 ## Local data
 
-The default library is `~/.relaymemo/memory.sqlite`. The dashboard binds to loopback, uses a random per-run access key and loads its assets locally. Retrieved text becomes part of the receiving agent's context and follows that agent's model-provider settings. Code fences and common credential patterns are masked before automatic storage; ordinary personal text and undetected secrets can remain. Use `pause` before working on material you want excluded. Uninstall hooks before removing the data directory for a full reset.
+The default library is `~/.relaymemo/memory.sqlite`. The dashboard binds to loopback, uses a random per-run access key and loads its assets locally. Retrieved text becomes part of the receiving agent's context and follows that agent's model-provider settings. The raw archive retains the text supplied by the client. The automatic summary rules omit fenced code and common credential patterns. Use `pause` before working on material you want excluded. Uninstall hooks before removing the data directory for a full reset.
 
 The installer merges JSON configuration, preserves other hooks, and saves the previous file alongside each changed config as `*.relaymemo.bak`. Repair malformed JSON before retrying. Client configuration paths are `$CODEX_HOME/hooks.json` (default `~/.codex/hooks.json`), `~/.cursor/hooks.json`, and `$CLAUDE_CONFIG_DIR/settings.json` (default `~/.claude/settings.json`). Set `RELAYMEMO_HOME` consistently in your clients and shell to use a custom store.
 

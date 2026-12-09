@@ -230,3 +230,27 @@ textarea:focus-visible {
     margin-top: 10px;
   }
 }
+
+.views {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 24px;
+}
+.views button[aria-pressed='true'] {
+  background: var(--green);
+  color: white;
+  border-color: var(--green);
+}
+#transcript {
+  max-height: 82vh;
+}
+#transcript pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  line-height: 1.5;
+}
+#transcript h3 {
+  margin-top: 18px;
+  font-size: 14px;
+}

@@ -66,16 +66,23 @@ function fixture(t, beforeCleanup = () => {}) {
 test('one installation, three native formats; capture and recall across all three', (t) => {
   const f = fixture(t)
   f.run(['install'])
-  f.hook('codex', 'UserPromptSubmit', { prompt: '使用铜色过滤器' })
-  f.hook('codex', 'Stop', { last_assistant_message: '保留铜色过滤器作为设计决定。' })
+  f.hook('codex', 'UserPromptSubmit', { prompt: '本项目统一使用铜色过滤器' })
+  f.hook('codex', 'Stop', { last_assistant_message: '收到。' })
   assert.match(f.hook('cursor', 'sessionStart').additional_context, /铜色/)
   assert.match(f.hook('claude', 'SessionStart').hookSpecificOutput.additionalContext, /铜色/)
-  assert.equal(f.hook('cursor', 'beforeSubmitPrompt', { prompt: 'Export format' }).continue, true)
+  assert.equal(
+    f.hook('cursor', 'beforeSubmitPrompt', {
+      prompt: 'Decision: Use offline PDF for every export.',
+    }).continue,
+    true,
+  )
   f.hook('cursor', 'afterAgentResponse', { text: 'Use an offline PDF.' })
-  const result = f.hook('claude', 'UserPromptSubmit', { prompt: 'Which export format?' })
+  const result = f.hook('claude', 'UserPromptSubmit', {
+    prompt: 'Decision: the new export path uses paper-v2.',
+  })
   assert.match(result.hookSpecificOutput.additionalContext, /offline PDF/)
-  f.hook('claude', 'Stop', { last_assistant_message: 'Documented as paper-v2.' })
-  f.hook('claude', 'Stop', { last_assistant_message: 'duplicate' })
+  f.hook('claude', 'Stop', { last_assistant_message: 'Understood.' })
+  f.hook('claude', 'Stop', { last_assistant_message: 'Understood.' })
   assert.match(f.hook('codex', 'SessionStart').hookSpecificOutput.additionalContext, /paper-v2/)
   assert.equal(JSON.parse(f.run(['list'])).length, 3)
   assert.match(f.run(['doctor']), /afterAgentResponse at/)
@@ -121,18 +128,18 @@ test('installer preserves foreign hooks, is idempotent, uninstalls just its entr
     hooks: { Stop: [foreign] },
   })
 })
-test('out-of-order turns, JSON-only fail-open responses, content size and redaction', (t) => {
+test('out-of-order turns, JSON-only fail-open responses, exact archived text and filtered recall', (t) => {
   const f = fixture(t)
   f.run(['install', 'codex'])
   f.hook('codex', 'UserPromptSubmit', { prompt: 'Task one', turn_id: 'one' })
   f.hook('codex', 'UserPromptSubmit', { prompt: 'Task two', turn_id: 'two' })
   f.hook('codex', 'Stop', { turn_id: 'two', last_assistant_message: 'api_key=superprivate' })
   f.hook('codex', 'Stop', { turn_id: 'one', last_assistant_message: 'a'.repeat(3000) })
-  const records = JSON.parse(f.run(['list']))
+  const records = JSON.parse(f.run(['archive']))
   assert.equal(records.length, 2)
-  assert.match(records.find((r) => r.title === 'Task two').body, /redacted/)
-  assert.ok(!JSON.stringify(records).includes('superprivate'))
-  assert.ok(records[0].body.length < 2100)
+  assert.equal(records.find((r) => r.prompt === 'Task two').answer, 'api_key=superprivate')
+  assert.equal(records.find((r) => r.prompt === 'Task one').answer, 'a'.repeat(3000))
+  assert.deepEqual(JSON.parse(f.run(['list'])), [])
   assert.deepEqual(f.hook('codex', 'SessionStart', { cwd: '' }), {})
 })
 test('dashboard authenticates and scopes mutations, handles stale edits, literal search, and Unicode', async (t) => {
@@ -149,11 +156,15 @@ test('dashboard authenticates and scopes mutations, handles stale edits, literal
   })
   exit = once(child, 'exit')
   let diagnostic = ''
-  child.stderr.on('data', (data) => { diagnostic += data.toString() })
+  child.stderr.on('data', (data) => {
+    diagnostic += data.toString()
+  })
   const lines = createInterface({ input: child.stdout })
   const [line] = await Promise.race([
     once(lines, 'line', { signal: AbortSignal.timeout(15000) }),
-    exit.then(([code]) => { throw Error('Dashboard exited (' + code + '): ' + diagnostic) }),
+    exit.then(([code]) => {
+      throw Error('Dashboard exited (' + code + '): ' + diagnostic)
+    }),
   ])
   lines.close()
   const url = new URL(line),
@@ -164,6 +175,25 @@ test('dashboard authenticates and scopes mutations, handles stale edits, literal
       headers,
       body: data ? JSON.stringify(data) : undefined,
     })
+  f.run(['install', 'codex'])
+  f.hook('codex', 'UserPromptSubmit', { prompt: 'Quick question?' })
+  f.hook('codex', 'Stop', { last_assistant_message: 'Full answer with newlines.\nLine two.' })
+  assert.equal((await fetch(url.origin + '/api/backup')).status, 403)
+  const turns = (await (await api('archive')).json()).rows
+  assert.equal(turns.length, 1)
+  assert.equal(turns[0].preview, 'Quick question?')
+  const entry = await (await api('turn?id=' + turns[0].id)).json()
+  assert.equal(entry.answer, 'Full answer with newlines.\nLine two.')
+  const back = await api('backup')
+  assert.equal(back.status, 200)
+  const exported = join(f.base, 'download.sqlite')
+  writeFileSync(exported, Buffer.from(await back.arrayBuffer()))
+  const snapshot = new DatabaseSync(exported, { readOnly: true })
+  try {
+    assert.equal(snapshot.prepare('SELECT answer FROM archive').get().answer, entry.answer)
+  } finally {
+    snapshot.close()
+  }
   assert.equal((await fetch(url.origin + '/api/list')).status, 403)
   assert.equal(
     (
@@ -205,4 +235,74 @@ test('automatic recall finds an old project decision after the library grows', (
   }
   const result = f.hook('codex', 'UserPromptSubmit', { prompt: 'What watermark color was chosen?' })
   assert.match(result.hookSpecificOutput.additionalContext, /vermilion/)
+})
+
+test('curates durable facts, archives all delivered text, and keeps raw turns out of recall', (t) => {
+  const f = fixture(t)
+  f.run(['install'])
+  const prompt = '`这个项目的测试代号是松果六号，请回复收到。`'
+  const ask = (id, p, a) => {
+    f.hook('codex', 'UserPromptSubmit', { turn_id: id, prompt: p })
+    f.hook('codex', 'Stop', { turn_id: id, last_assistant_message: a })
+  }
+  ask('a', prompt, '收到。')
+  const long = '例如，此项目默认使用演示值。\n' + 'x'.repeat(12400) + '\n[end]'
+  ask('b', '这个应用有哪些用途？连接以后会得到什么呢', long)
+  ask('c', '这个项目的测试代号是松果六号。', '收到。')
+  let facts = JSON.parse(f.run(['list']))
+  assert.deepEqual(
+    facts.map((x) => [x.title, x.body]),
+    [['项目代号', '松果六号']],
+  )
+  ask('d', '这个项目的测试代号改为云雀三号。', '收到。')
+  assert.deepEqual(
+    JSON.parse(f.run(['list'])).map((x) => x.body),
+    ['云雀三号'],
+  )
+  const context = f.hook('cursor', 'sessionStart').additional_context
+  assert.match(context, /云雀三号/)
+  assert.doesNotMatch(context, /松果|演示值|哪些用途|收到/)
+  const records = JSON.parse(f.run(['archive']))
+  assert.equal(records.length, 4)
+  assert.equal(records.find((x) => x.prompt.includes('哪些用途')).answer, long)
+  f.hook('claude', 'UserPromptSubmit', { prompt: 'Unanswered conversation' })
+  assert.equal(JSON.parse(f.run(['archive', 'Unanswered']))[0].answer, null)
+  const path = join(f.base, 'backup.sqlite')
+  f.run(['backup', path])
+  assert.throws(() => f.run(['backup', path]))
+  const db = new DatabaseSync(path, { readOnly: true })
+  try {
+    assert.equal(db.prepare('SELECT count(*) AS n FROM archive').get().n, 5)
+    assert.equal(db.prepare('SELECT body FROM memories').get().body, '云雀三号')
+  } finally {
+    db.close()
+  }
+})
+
+test('upgrades old excerpt rows once, retaining curated and manual material', (t) => {
+  const f = fixture(t)
+  f.run(['note', 'Keep this user note'])
+  const path = join(f.env.RELAYMEMO_HOME, 'memory.sqlite'),
+    db = new DatabaseSync(path)
+  db.exec(
+    'DROP TABLE archive; DROP INDEX memories_fact; ALTER TABLE memories DROP COLUMN fact_key; ALTER TABLE memories DROP COLUMN evidence; ALTER TABLE memories DROP COLUMN curated; PRAGMA user_version=0',
+  )
+  const add = db.prepare(
+    'INSERT INTO memories(id,project,source,title,body,pinned,created,updated,revision) VALUES(?,?,?,?,?,?,?,?,?)',
+  )
+  const prompt = '这个项目的测试代号是松果六号，请回复收到。'
+  const proj = db.prepare('SELECT project FROM memories LIMIT 1').get().project
+  add.run('old', proj, 'codex', prompt, 'Request\n' + prompt + '\n\nResult\n收到。', 0, 1, 1, 'r')
+  add.run('chat', proj, 'cursor', 'Why?', 'Request\nWhy?\n\nResult\nAn example.', 0, 2, 2, 's')
+  add.run('edit', proj, 'claude', 'My edit', 'My hand-edited conclusion', 1, 3, 4, 't')
+  db.close()
+  const rows = JSON.parse(f.run(['list']))
+  assert.equal(rows.length, 3)
+  assert.equal(rows.find((r) => r.id === 'edit').body, 'My hand-edited conclusion')
+  assert.equal(rows.find((r) => r.evidence === 'old').body, '松果六号')
+  assert.deepEqual(
+    JSON.parse(f.run(['archive'])).map((a) => a.quality),
+    ['legacy', 'legacy', 'legacy'],
+  )
+  assert.equal(JSON.parse(f.run(['list'])).length, 3)
 })

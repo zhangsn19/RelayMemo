@@ -19,13 +19,18 @@
           <h1>Memory library</h1>
         </div>
         <button class="accent" id="new">+ Add memory</button>
+        <button id="backup" hidden>Download full backup</button>
       </div>
+      <nav class="views" aria-label="Library views">
+        <button id="memories-view" aria-pressed="true">Memories</button>
+        <button id="archive-view" aria-pressed="false">Conversation archive</button>
+      </nav>
       <section class="filters" aria-label="Filter memories">
         <label
           >Search<input
             type="search"
             id="search"
-            placeholder="Find a decision, request or result" /></label
+            placeholder="Find a decision, fact or preference" /></label
         ><label
           >Workspace<select id="projects">
             <option value="">All workspaces</option>
@@ -44,6 +49,17 @@
       <div id="entries"></div>
       <button id="more" hidden>Load more</button>
     </main>
+    <dialog id="transcript">
+      <div class="dialoghead">
+        <h2>Archived turn</h2>
+        <button id="turn-close" aria-label="Close">×</button>
+      </div>
+      <p id="turn-meta" class="meta"></p>
+      <h3>User</h3>
+      <pre id="turn-user"></pre>
+      <h3>Assistant</h3>
+      <pre id="turn-assistant"></pre>
+    </dialog>
     <dialog id="editor">
       <form id="form">
         <div class="dialoghead">

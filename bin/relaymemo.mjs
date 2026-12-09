@@ -13,6 +13,7 @@ import {
   setting,
   setSetting,
 } from '../src/store.mjs'
+import { archived, backup } from '../src/archive.mjs'
 import { serve } from '../src/dashboard.mjs'
 
 process.umask(0o077)
@@ -24,6 +25,8 @@ const help = `RelayMemo — shared project memory for Codex, Cursor and Claude C
   dashboard [--no-open]         Open your private memory library in a browser
   doctor                        Check hook registration and last received events
   list [search text]            Show this workspace's recent memories as JSON
+  archive [search text]          Read recent archived turns in this workspace as JSON
+  backup <new-file.sqlite>       Back up the entire library and shared conversation archive
   note <text>                   Add a workspace note
   shared-note <text>            Add a note available to every workspace
   pin <id> | unpin <id>         Change recall priority
@@ -41,12 +44,7 @@ async function commandLine() {
     let response = neutral(client, event)
     try {
       const chunks = []
-      let bytes = 0
-      for await (const c of process.stdin) {
-        bytes += c.length
-        if (bytes > 4 * 1024 * 1024) throw Error('Hook input too large')
-        chunks.push(c)
-      }
+      for await (const c of process.stdin) chunks.push(c)
       response = handle(client, event, JSON.parse(Buffer.concat(chunks).toString('utf8')))
     } catch (e) {
       console.error('RelayMemo skipped this hook:', e.message)
@@ -107,6 +105,15 @@ async function commandLine() {
       process.once('SIGTERM', close)
       return
     }
+    if (command === 'backup') {
+      if (args.length !== 1) throw Error('Supply a new SQLite backup file path.')
+      console.log(backup(db, args[0]))
+      return
+    }
+    if (command === 'archive') {
+      console.log(JSON.stringify(archived(db, { project, q: args.join(' '), full: true }), null, 2))
+      return
+    }
     if (command === 'list') {
       console.log(JSON.stringify(list(db, { project, q: args.join(' ') }), null, 2))
       return
@@ -150,6 +157,7 @@ async function commandLine() {
         if (prev && prev !== dest)
           throw Error('Already linked to ' + prev + '. Choose the same name in your other folder.')
         db.prepare('UPDATE memories SET project=? WHERE project=?').run(dest, root)
+        db.prepare('UPDATE archive SET project=? WHERE project=?').run(dest, root)
         db.prepare('DELETE FROM turns WHERE project=?').run(root)
         if (setting(db, 'pause:' + root) === '1') setSetting(db, 'pause:' + dest, '1')
         setSetting(db, 'workspace:' + root, dest)

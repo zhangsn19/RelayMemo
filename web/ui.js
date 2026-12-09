@@ -2,6 +2,7 @@ const $ = (id) => document.getElementById(id)
 const token = location.hash.slice(1) || sessionStorage.getItem('relaymemo-token')
 if (token) sessionStorage.setItem('relaymemo-token', token)
 history.replaceState(null, '', location.pathname)
+let view = 'list'
 let active,
   paused = false,
   offset = 0,
@@ -56,6 +57,11 @@ function row(m) {
   const open = element('button', 'View / edit')
   open.onclick = () => edit(m)
   buttons.append(pin, open)
+  if (m.evidence) {
+    const evidence = element('button', 'Source')
+    evidence.onclick = () => showTurn(m.evidence).catch(report)
+    buttons.append(evidence)
+  }
   head.append(buttons)
   a.append(
     head,
@@ -72,6 +78,73 @@ function row(m) {
   )
   return a
 }
+async function showTurn(id) {
+  const t = await api('turn?id=' + encodeURIComponent(id))
+  $('turn-meta').textContent =
+    clientNames[t.source] +
+    ' · ' +
+    new Date(t.created).toLocaleString() +
+    ' · ' +
+    (t.quality === 'legacy' ? 'Legacy excerpt' : 'Captured conversation')
+  $('turn-user').textContent = t.prompt ?? 'User message unavailable.'
+  $('turn-assistant').textContent = t.answer ?? 'Final reply not received.'
+  $('transcript').showModal()
+}
+function archiveRow(t) {
+  const a = element('article', '', 'entry'),
+    head = element('div', '', 'entrytop')
+  const open = element('button', 'Read turn')
+  open.onclick = () => showTurn(t.id).catch(report)
+  head.append(element('h3', t.preview), open)
+  a.append(
+    head,
+    element(
+      'p',
+      [
+        clientNames[t.source],
+        new Date(t.created).toLocaleString(),
+        scopeName(t.project),
+        t.quality === 'legacy' ? 'Legacy excerpt' : !t.hasAnswer ? 'Awaiting reply' : '',
+      ]
+        .filter(Boolean)
+        .join(' · '),
+      'meta',
+    ),
+  )
+  return a
+}
+function switchView(next) {
+  view = next
+  const history = view === 'archive'
+  $('archive-view').setAttribute('aria-pressed', String(history))
+  $('memories-view').setAttribute('aria-pressed', String(!history))
+  $('new').hidden = history
+  $('backup').hidden = !history
+  document.querySelector('h1').textContent = history ? 'Conversation archive' : 'Memory library'
+  $('search').placeholder = history
+    ? 'Search messages and replies'
+    : 'Find a decision, fact or preference'
+  $('entries').replaceChildren()
+  $('more').hidden = true
+  load().catch(report)
+}
+$('turn-close').onclick = () => $('transcript').close()
+$('memories-view').onclick = () => switchView('list')
+$('archive-view').onclick = () => switchView('archive')
+$('backup').onclick = async () => {
+  try {
+    const res = await fetch('/api/backup', { headers: { Authorization: 'Bearer ' + token } })
+    if (!res.ok) throw Error('Could not download the backup.')
+    const href = URL.createObjectURL(await res.blob()),
+      a = document.createElement('a')
+    a.href = href
+    a.download = 'relaymemo-' + new Date().toISOString().slice(0, 10) + '.sqlite'
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(href), 60000)
+  } catch (e) {
+    report(e)
+  }
+}
 async function load(more = false) {
   const ticket = ++version,
     start = more ? offset : 0,
@@ -82,7 +155,7 @@ async function load(more = false) {
     source: $('sources').value,
     offset: start,
   })
-  const result = await api('list?' + query)
+  const result = await api(view + '?' + query)
   if (ticket !== version) return
   if (!more) $('entries').replaceChildren()
   const select = $('projects')
@@ -96,14 +169,24 @@ async function load(more = false) {
   paused = result.paused
   $('capture').textContent = paused ? 'Resume this workspace' : 'Pause this workspace'
   $('capture').title = scopeName(result.current)
-  $('entries').append(...result.rows.map(row))
+  $('entries').append(...result.rows.map(view === 'archive' ? archiveRow : row))
   offset = start + result.rows.length
   $('more').hidden = !result.more
+  const noun =
+    view === 'archive'
+      ? offset === 1
+        ? 'archived turn'
+        : 'archived turns'
+      : offset === 1
+        ? 'memory'
+        : 'memories'
   $('status').textContent = offset
-    ? offset + ' ' + (offset === 1 ? 'memory' : 'memories') + ' shown'
+    ? offset + ' ' + noun + ' shown'
     : $('search').value || selected || $('sources').value
-      ? 'No matching memories.'
-      : 'No memories yet. Complete a turn in a connected agent or add a note.'
+      ? 'No matches.'
+      : view === 'archive'
+        ? 'No archived turns yet.'
+        : 'Decisions, preferences and project facts will appear here.'
 }
 $('form').onsubmit = async (e) => {
   e.preventDefault()

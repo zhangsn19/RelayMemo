@@ -1,6 +1,10 @@
 import { createServer } from 'node:http'
 import { randomBytes } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readFileSync, createReadStream, mkdtempSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { pipeline } from 'node:stream/promises'
+import { archived, backup } from './archive.mjs'
 import { spawn } from 'node:child_process'
 import { change, list, pause, paused, save } from './store.mjs'
 
@@ -38,11 +42,32 @@ export function serve(db, { port = 0, project, open = false } = {}) {
       }
       if (req.headers.authorization !== 'Bearer ' + token)
         return send(403, { error: 'Reopen the URL printed by RelayMemo.' })
-      if (req.method === 'GET' && route === '/api/list') {
+      if (req.method === 'GET' && route === '/api/backup') {
+        const dir = mkdtempSync(join(tmpdir(), 'relaymemo-export-'))
+        try {
+          const path = backup(db, join(dir, 'library.sqlite'))
+          res.writeHead(200, {
+            'Content-Type': 'application/octet-stream',
+            'Cache-Control': 'no-store',
+            'Content-Disposition': 'attachment; filename="relaymemo-backup.sqlite"',
+          })
+          await pipeline(createReadStream(path), res)
+        } finally {
+          rmSync(dir, { recursive: true, force: true })
+        }
+        return
+      }
+      if (req.method === 'GET' && route === '/api/turn') {
+        const row = db
+          .prepare('SELECT * FROM archive WHERE id=?')
+          .get(url.searchParams.get('id') || '')
+        return row ? send(200, row) : send(404, { error: 'Archived turn not found.' })
+      }
+      if (req.method === 'GET' && (route === '/api/list' || route === '/api/archive')) {
         const params = url.searchParams,
           selected = params.get('project') || ''
         const offset = Math.max(0, Number.parseInt(params.get('offset'), 10) || 0)
-        const rows = list(db, {
+        const rows = (route === '/api/archive' ? archived : list)(db, {
           project: selected,
           q: params.get('q') || '',
           source: params.get('source') || '',
@@ -50,7 +75,9 @@ export function serve(db, { port = 0, project, open = false } = {}) {
           offset,
         })
         const projects = db
-          .prepare('SELECT DISTINCT project FROM memories ORDER BY project')
+          .prepare(
+            'SELECT project FROM memories UNION SELECT project FROM archive ORDER BY project',
+          )
           .all()
           .map((v) => v.project)
         return send(200, {
@@ -96,6 +123,7 @@ export function serve(db, { port = 0, project, open = false } = {}) {
       if (route === '/api/change') change(db, p.id, p.revision, p)
       send(200, { ok: true })
     } catch (e) {
+      if (res.headersSent || res.destroyed) return
       send(/changed|no longer exists/.test(e.message) ? 409 : 400, { error: e.message })
     }
   })

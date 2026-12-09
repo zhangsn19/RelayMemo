@@ -1,34 +1,13 @@
-import { randomUUID, createHash } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { isAbsolute } from 'node:path'
-import { atomic, openStore, paused, projectRoot, save, setSetting, setting } from './store.mjs'
+import { atomic, openStore, paused, projectRoot, setSetting, setting } from './store.mjs'
+
+import { archivePrompt, archiveAnswer } from './archive.mjs'
 
 export const events = {
   codex: ['SessionStart', 'UserPromptSubmit', 'Stop'],
   claude: ['SessionStart', 'UserPromptSubmit', 'Stop'],
   cursor: ['sessionStart', 'beforeSubmitPrompt', 'afterAgentResponse'],
-}
-
-export function excerpt(value, size) {
-  if (typeof value !== 'string') return ''
-  return value
-    .slice(0, 64000)
-    .replace(
-      /-----BEGIN [^-\n]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-\n]*PRIVATE KEY-----|$)/gi,
-      '[redacted key]',
-    )
-    .replace(
-      /\b(?:gh[pousr]_[\w-]{16,}|github_pat_[\w-]{16,}|sk-[\w-]{16,}|AKIA[A-Z0-9]{16})\b/g,
-      '[redacted]',
-    )
-    .replace(
-      /(\b(?:password|passwd|api[_-]?key|secret|access[_-]?token|authorization)\b["']?\s*[:=]\s*)(?:bearer\s+)?(?:"[^"\n]*"|'[^'\n]*'|[^\s,;]+)/gi,
-      '$1[redacted]',
-    )
-    .replace(/```[\s\S]*?(?:```|$)/g, '[code omitted]')
-    .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, ' ')
-    .trim()
-    .slice(0, size)
-    .trim()
 }
 
 function terms(text) {
@@ -117,29 +96,17 @@ export function handle(client, event, payload) {
       const key = createHash('sha256')
         .update(JSON.stringify([client, project, session, turn || '']))
         .digest('hex')
+      const meta = { key, project, source: client, session, stable: Boolean(turn) }
       if (event === 'UserPromptSubmit' || event === 'beforeSubmitPrompt') {
-        const prompt = excerpt(payload.prompt, 700)
-        if (!prompt) return fallback
-        db.prepare(
-          'INSERT OR REPLACE INTO turns(key,project,prompt,id,seen) VALUES(?,?,?,?,?)',
-        ).run(key, project, prompt, randomUUID(), Date.now())
-        return client === 'cursor' ? fallback : context(client, event, recall(db, project, prompt))
+        const prompt = payload.prompt
+        if (typeof prompt !== 'string' || !prompt) return fallback
+        archivePrompt(db, { ...meta, prompt })
+        return client === 'cursor'
+          ? fallback
+          : context(client, event, recall(db, project, prompt.slice(0, 1600)))
       }
-      const pending = db.prepare('SELECT * FROM turns WHERE key=?').get(key)
-      const result = excerpt(
-        client === 'cursor' ? payload.text : payload.last_assistant_message,
-        1700,
-      )
-      if (pending && result) {
-        save(db, {
-          id: pending.id,
-          project,
-          source: client,
-          title: pending.prompt.split('\n')[0].slice(0, 160),
-          body: 'Request\n' + pending.prompt + '\n\nResult\n' + result,
-        })
-        db.prepare('DELETE FROM turns WHERE key=?').run(key)
-      }
+      const answer = client === 'cursor' ? payload.text : payload.last_assistant_message
+      if (typeof answer === 'string' && answer.length) archiveAnswer(db, { ...meta, answer })
       return fallback
     })
   } finally {
