@@ -10,9 +10,12 @@ import { once } from 'node:events'
 import { createInterface } from 'node:readline'
 
 const cli = fileURLToPath(new URL('../bin/relaymemo.mjs', import.meta.url))
-function fixture(t) {
+function fixture(t, beforeCleanup = () => {}) {
   const base = mkdtempSync(join(tmpdir(), 'relaymemo test '))
-  t.after(() => rmSync(base, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 }))
+  t.after(async () => {
+    await beforeCleanup()
+    rmSync(base, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 })
+  })
   const project = join(base, 'demo'),
     other = join(base, 'other'),
     codex = join(base, '.codex'),
@@ -133,19 +136,25 @@ test('out-of-order turns, JSON-only fail-open responses, content size and redact
   assert.deepEqual(f.hook('codex', 'SessionStart', { cwd: '' }), {})
 })
 test('dashboard authenticates and scopes mutations, handles stale edits, literal search, and Unicode', async (t) => {
-  const f = fixture(t)
-  const child = spawn(process.execPath, [cli, 'dashboard', '--no-open'], {
+  let child, exit
+  const f = fixture(t, async () => {
+    if (!child) return
+    child.kill()
+    await exit
+  })
+  child = spawn(process.execPath, [cli, 'dashboard', '--no-open'], {
     env: f.env,
     cwd: f.project,
     stdio: ['ignore', 'pipe', 'pipe'],
   })
-  const exit = once(child, 'exit')
-  t.after(async () => {
-    child.kill()
-    await exit
-  })
+  exit = once(child, 'exit')
+  let diagnostic = ''
+  child.stderr.on('data', (data) => { diagnostic += data.toString() })
   const lines = createInterface({ input: child.stdout })
-  const [line] = await once(lines, 'line')
+  const [line] = await Promise.race([
+    once(lines, 'line', { signal: AbortSignal.timeout(15000) }),
+    exit.then(([code]) => { throw Error('Dashboard exited (' + code + '): ' + diagnostic) }),
+  ])
   lines.close()
   const url = new URL(line),
     headers = { Authorization: 'Bearer ' + url.hash.slice(1), 'Content-Type': 'application/json' }
